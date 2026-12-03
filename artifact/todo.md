@@ -330,3 +330,15 @@
   - softmax gmem_bytes：1.002；
   - warp_sched：13a 和 13c/d 图形态正常。
 - 下一步：按 block_sched → dmat → kernel_overhead → max_mem → exposed_latency → warp_sched 的顺序逐项重跑。
+
+### 2026-12-03 重跑前清理工作区
+- 删掉了上一轮复现的产物，只保留 md：
+  - `dynamic/dmat/trace/`（4 张 DMAT 图）、`dynamic/exposed_latency/*_dynamic.csv`、`dynamic/warp_sched/fig13*.png`、`__pycache__`；
+  - `static/` 里我生成的 5 张图；
+  - 被我重画覆盖的 8 张作者原图，已从 `trace.zip` 恢复。现在 `static/` 和 `trace.zip` 的 1581 个文件逐字节一致。
+- 删掉了仓库里的 `build/`、`neutrino.egg-info/`，以及 `/tmp` 下的临时文件和解压目录。
+- `.gitignore` 新增两类规则：
+  - 大文件和第三方内容：zip、torch wheel、`static/`、`cutlass/`、`paper/`；
+  - 实验输出：各实验的 trace 和结果目录、`logs/`、生成的图和 csv。
+  实验脚本目录（`kernel_overhead/pt/`、`max_mem/compiled/`）仍然被跟踪。
+- 新增 `artifact/rerun.md`，记录本轮的实验清单和进度。

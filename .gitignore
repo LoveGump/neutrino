@@ -10,3 +10,26 @@ neutrino/build/libcuda.so.1
 __pycache__/
 neutrino/src/signature.c
 neutrino/src/unmodified.c
+
+# ---- reproduction: large downloads / third-party content (not for GitHub) ----
+artifact/*.zip
+artifact/*.whl
+artifact/static/
+artifact/cutlass/
+artifact/dynamic/cutlass
+paper/
+
+# ---- reproduction: experiment outputs (traces, logs) ----
+trace/
+artifact/dynamic/logs/
+artifact/dynamic/_aborted/
+artifact/dynamic/block_sched/*/
+artifact/dynamic/dmat/trace/
+artifact/dynamic/kernel_overhead/*/
+!artifact/dynamic/kernel_overhead/pt/
+artifact/dynamic/max_mem/*/
+!artifact/dynamic/max_mem/compiled/
+artifact/dynamic/exposed_latency/*/
+artifact/dynamic/exposed_latency/*_dynamic.csv
+artifact/dynamic/warp_sched/trace/
+artifact/dynamic/warp_sched/*.png
