@@ -1,5 +1,7 @@
 # 如何查看实验结果和实验过程
 
+> 注意：本文写的是上一轮 artifact 版 neutrino 的用法（旧 TOML 探针、`[jit]` 日志标签）。main 版的用法见 `architecture.md`。
+
 所有命令都在 `artifact/` 目录下执行，执行前先 `conda activate fjq_neutrino`。
 
 ## 第 1 层：看结论

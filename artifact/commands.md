@@ -1,5 +1,7 @@
 # 复现中运行的指令、探针和算子清单
 
+> 注意：本文写的是上一轮 artifact 版 neutrino 的用法（旧 TOML 探针、`[jit]` 日志标签）。main 版的用法见 `architecture.md`。
+
 下面的路径都相对 `artifact/`。每条命令执行前都要先 `conda activate fjq_neutrino`。
 命令照抄自实际执行过的脚本（`dynamic/*/main.py`、`repro_scripts/*`）和 notebook 单元格。
 
