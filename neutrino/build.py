@@ -36,6 +36,9 @@ elif check_command("nvidia-smi"):
     NEUTRINO_IMPL_SRC = "cuda.c"
     NEUTRINO_HOOK_DRIVER_LIB_NAME = "libcuda.so.1"
     NEUTRINO_DRIVER_HEADER_SEARCH_PATH = [
+        # local patch: also search CUDA_HOME / conda env (CUDA installed via conda)
+        *[os.path.join(p, "targets/x86_64-linux/include/")
+          for p in (os.getenv("CUDA_HOME"), os.getenv("CONDA_PREFIX")) if p],
         "/usr/local/cuda/targets/x86_64-linux/include/", # for x86
         "/usr/local/cuda/targets/aarch64-linux/include/", # for ARM
         # add if missed
@@ -47,6 +50,7 @@ else:
 # Internal Configurations
 SRC_DIR = os.path.join(CURDIR, "src")
 BUILD_DIR = os.path.join(CURDIR, "build")
+os.makedirs(BUILD_DIR, exist_ok=True) # NOTE build/ is gitignored, may not exist in a fresh clone
 CC = "cc" # NOTE don't use nvcc or hipcc, need gcc or clang
 PY = sys.executable
 

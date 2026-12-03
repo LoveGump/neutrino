@@ -42,11 +42,13 @@ unique_sms = set()
 for block in records:
     unique_sms.add(block[0][0].cuid)
 
+# NOTE smid of used SMs may not be contiguous from 0 (e.g., small grids), so size by max id
+num_sms = max(unique_sms) + 1
 sm_timelines = []
-for _ in range(len(unique_sms)):
+for _ in range(num_sms):
     sm_timelines.append([])
-sched_times = [0.0] * len(unique_sms)
-work_times = [0.0] * len(unique_sms)
+sched_times = [0.0] * num_sms
+work_times = [0.0] * num_sms
 
 for cur in records:
     # print(sm_timelines[cur[0].cuid])
@@ -71,4 +73,5 @@ for cur in records:
         sm_timelines[cuid].append(cur[0][0]) 
         work_times[cuid] += cur[0][0].elapsed
 
-print(f"No.block:{header.gridDimX * header.gridDimY  * header.gridDimZ} Running:{int(np.array(work_times).mean())} Scheduling:{int(np.array(sched_times).mean())}(cycle)")
+used = sorted(unique_sms) # average over SMs actually used
+print(f"No.block:{header.gridDimX * header.gridDimY  * header.gridDimZ} Running:{int(np.array([work_times[i] for i in used]).mean())} Scheduling:{int(np.array([sched_times[i] for i in used]).mean())}(cycle)")

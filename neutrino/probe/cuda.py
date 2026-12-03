@@ -525,6 +525,10 @@ def probing(asm: str, probes: list[Probe], maps: list[Map], regs: int) -> tuple[
                     snippet = snippet.replace("ADDR", in1)
                 elif "st" in operands[0]: # st has 
                     snippet = snippet.replace("ADDR", out)
+            # NOTE cp.async's copy size is an operand (cp-size, 4/8/16), not part of the opcode,
+            # e.g., cp.async.cg.shared.global [dst], [src], 16, src-size;
+            if mem_bytes is None and "cp.async" in operands[0] and in2 is not None:
+                mem_bytes = in2.strip()
             if mem_bytes is not None:
                 snippet = snippet.replace("BYTES", mem_bytes) if "BYTES" in snippet else snippet
             # now handles STORE helpers

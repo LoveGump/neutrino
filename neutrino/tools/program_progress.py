@@ -5,6 +5,7 @@ import neutrino.language as nl
 class Sample:
     clock: nl.u64
 
-@probe(level="thread", pos="bra")
+# NOTE must be placed before bra, code after an (taken) bra is never executed
+@probe(level="thread", pos="bra", before=True)
 def bra_sample():
     Sample.save(nl.clock())

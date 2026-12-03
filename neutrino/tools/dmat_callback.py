@@ -40,7 +40,9 @@ def sparsify(path: str) -> str:
     cmd = ["g++", os.path.join(CURDIR, "dmat.cc"), "-o", os.path.join(CURDIR, "dmat"),
            "-O3", "-std=c++17"]
     # print(" ".join(cmd))
-    if not "dmat" in contents:
+    # NOTE the prebuilt binary may lose its exec bit after install, rebuild then
+    exe = os.path.join(CURDIR, "dmat")
+    if not "dmat" in contents or not os.access(exe, os.X_OK):
         subprocess.check_call(cmd)
     # Now call it to apply the C++ program
     subprocess.check_call([os.path.join(CURDIR, "dmat"), path, out_path])
@@ -67,10 +69,15 @@ def read(path: str) -> List[Param]:
             for param in tmp[3:]:
                 raw_params.add(int(param, base=16))
             break # JUST THE LAST RECORD
-    with open(os.path.join(os.path.dirname(os.path.dirname(path)), "tensor.trace"), "r") as f:
-        tensor_traces = f.read().split("\n")
     found = set()
     params: List[Param] = []
+    # NOTE tensor.trace only exists for Python programs wrapped by TensorTrace,
+    # for others (e.g., CUTLASS binaries), use kernel params without tensor info
+    tensor_trace_path = os.path.join(os.path.dirname(os.path.dirname(path)), "tensor.trace")
+    if not os.path.exists(tensor_trace_path):
+        return [Param(ptr=ptr) for ptr in sorted(raw_params)]
+    with open(tensor_trace_path, "r") as f:
+        tensor_traces = f.read().split("\n")
     for line in tensor_traces[::-1]:
         if line.startswith("[call]") or line.startswith("[ret]"):
             record = line.split("  ") # split by 2 spaces
@@ -138,8 +145,9 @@ def plot(path: str, params: List[Param]):
     page_to_id = {page: i for i, page in enumerate(unique_pages)}
 
     # need to have a grid
-    page_to_gridy  = len(unique_pages) // (GRIDY - 1)
-    clock_to_gridx = max_clock // (GRIDX - 1)
+    # NOTE at least 1 to avoid ZeroDivisionError on small kernels
+    page_to_gridy  = max(1, len(unique_pages) // (GRIDY - 1))
+    clock_to_gridx = max(1, max_clock // (GRIDX - 1))
 
     # Flatten the record
     #clocks: List[int] = []

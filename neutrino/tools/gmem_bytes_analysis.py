@@ -15,8 +15,8 @@ def parse(path: str) -> Tuple[TraceHeader, List[TraceSection], List[List[saving]
         assert header.numProbes == 1 # currently only one saving probe is supported
         sections: List[TraceSection] = []
         for _ in range(header.numProbes):
-            size, offset = struct.unpack("QQ", f.read(16))
-            sections.append(TraceSection(size, offset))
+            sections.append(TraceSection(*struct.unpack("IIQ", f.read(16)))) # size, warpDiv, offset
+        f.seek(sections[0].offset)
         gridSize = header.gridDimX * header.gridDimY * header.gridDimZ
         blockSize = header.blockDimX * header.blockDimY * header.blockDimZ
         records: List[List[saving]] = []

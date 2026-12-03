@@ -46,6 +46,8 @@ def main():
                         help='filter the kernel by (part of) name, split by :')
     parser.add_argument('--callback', 
                         help='attach callback for trace analysis')
+    parser.add_argument('--no-callback', action='store_true',
+                        help="disable the callback, including the default one of built-in tools")
     parser.add_argument('--benchmark', action='store_true', 
                         help="enable benchmark mode to evaluate overhead w.r.t. the original kernel")
     parser.add_argument('--memusage', action='store_true', 
@@ -102,15 +104,25 @@ def main():
     # TODO change the callback to other places
     NEUTRINO_CALLBACK = NEUTRINO_PROBE["CALLBACK"] if "CALLBACK" in NEUTRINO_PROBE else None
     NEUTRINO_CALLBACK = args.callback if args.callback is not None else NEUTRINO_CALLBACK
+    NEUTRINO_CALLBACK = None if args.no_callback else NEUTRINO_CALLBACK
     if NEUTRINO_CALLBACK:
         # search the path 
         if not os.path.exists(NEUTRINO_CALLBACK):
             searched = os.path.join(os.path.dirname(NEUTRINO_PROBE_PATH), NEUTRINO_CALLBACK)
+            # NOTE built-in tools are given by name, so search their callback in tools dir
+            builtin = os.path.join(NEUTRINO_TOOLS_DIR, NEUTRINO_CALLBACK)
             if os.path.exists(searched):
                 NEUTRINO_CALLBACK = searched
+            elif os.path.exists(builtin):
+                NEUTRINO_CALLBACK = builtin
             else:
                 print(f"[warn] callback {NEUTRINO_CALLBACK} not found")
                 NEUTRINO_CALLBACK = None
+        if NEUTRINO_CALLBACK:
+            NEUTRINO_CALLBACK = os.path.abspath(NEUTRINO_CALLBACK)
+
+    # NOTE hook driver only mkdir one level, so create parents of tracedir here
+    os.makedirs(NEUTRINO_TRACEDIR, exist_ok=True)
 
     # a copied environment variables
     env = os.environ.copy()
