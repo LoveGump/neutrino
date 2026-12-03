@@ -312,3 +312,21 @@
 - 按用户要求继续清理，只保留 md 格式的记录：删除了 `dynamic/` 下所有生成的日志（`*.log`、`*.err`、`*.out`）、汇总 txt（`logs/*.txt`）和每次运行拷贝的 `probe.toml`，共 10018 个文件。
   `dynamic.zip` 里的原始 82 个文件全部保留，`dynamic/` 现在是 13M。之前的数字只保存在本 md 和 `report.md` 里。
   还剩下的生成产物：4 张 DMAT 图、5 张 warp_sched 图、4 个 exposed_latency 的 `*_dynamic.csv`，以及我导出的 `dmat/*.py` 和 `block_sched/raw.py`。
+
+### 2026-12-03 适配新版 neutrino（main），已提交
+- 分支 `repro-main`，基于上游 main `4a82cd2`，新增两个提交：`87c682f`（修 neutrino 本身）和 `3da5d9d`（实验脚本和记录）。远端 `fork` = https://github.com/LoveGump/neutrino.git，还没推送。
+- neutrino 的修复：
+  - cp.async 的 `BYTES` 替换问题：gmem_bytes 原来在 CUTLASS 和 Triton 上编译失败；
+  - 构建目录和 conda 头文件路径；
+  - dmat 执行权限；
+  - 内置工具 callback 的路径解析，以及新增 `--no-callback`；
+  - 三个 callback 的崩溃：block_sched 的 SM 下标、gmem_bytes 的 trace 格式、dmat 缺少 `tensor.trace` 和除零；
+  - program_progress 原来插在 bra 之后，跳转后执行不到，改成插在 bra 之前。
+- 实验脚本：各 `main.py` 和 `repro_scripts` 改成用内置 DSL 工具，`tensorop_count` 对应 `tensorop`。dmat 寄存器差的符号已修正。
+- 冒烟测试（A100）：
+  - CUTLASS gemm：4 个探针和 callback 全部正常；
+  - block_sched：Running 562031 / Scheduling 72641 cycle；
+  - Triton gmm：gmem_bytes 1.218、tensorop 1.222、dmat 5.92，唯一失败的是被 `--filter` 排除的 distribution kernel；
+  - softmax gmem_bytes：1.002；
+  - warp_sched：13a 和 13c/d 图形态正常。
+- 下一步：按 block_sched → dmat → kernel_overhead → max_mem → exposed_latency → warp_sched 的顺序逐项重跑。
