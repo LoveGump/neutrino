@@ -71,6 +71,11 @@
 - 发现 Triton 负载的平均值被 do_bench 的 FillFunctor 抬高。新增 `repro_scripts/overhead_by_kernel.py`，按 kernel 名拆分统计。
 - 结果写入 `results.md`。
 
+### 11. E4 探针显存（用户执行，我负责分析）
+- 给 `max_mem_collect.py` 加了 `--filter` 参数，默认 `distribution:FillFunctor`。先在 resnet 的一个子图上确认只会过滤掉这两个辅助 kernel（提交 `3e1b4d9`）。
+- 检查覆盖率：8620 个 kernel 插桩成功，356 个被过滤，0 个失败。
+- 结果写入 `results.md`。
+
 ## 当前状态
 - 分支 `repro-main`，本地比 `fork` 多 2 个提交（`694dee8`、`eea51b1`）。
-- 完成 E1、E2、E3；下一项是 E4 探针显存。
+- 完成 E1–E4；下一项是 E5 暴露延迟。

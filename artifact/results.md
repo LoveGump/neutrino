@@ -14,7 +14,7 @@
 | E1 | §4.6 块调度和优化 | 调度占 11.5%（论文 20%）；memset 快 35.8%，persistent 快 27.0%（论文约 28%） | 完成 |
 | E2 | Fig.1 / Fig.11 DMAT | 4 张图都自动生成；形态和论文的结论一致（v2 流水线更好、shared block 有拖尾、MemEff 的 K/V 读取更分散、v1 的 I/O 更集中） | 完成 |
 | E3 | Table 3 kernel 开销 | 轻量探针 33 项平均 1.037（论文 1.040），额外寄存器 3.5（论文 3.8）；dmat 平均 13.9（论文 7.12），CUTLASS/Triton 接近论文，PyTorch 小算子偏大 | 完成 |
-| E4 | Fig.12 探针显存 | — | 未开始 |
+| E4 | Fig.12 探针显存 | 加 `--filter distribution:FillFunctor` 后，8 个模型 × 4 个探针共 32 项探针显存**全部和论文一致**；原始显存 7/8 一致（mamba 是论文标注问题） | 完成 |
 | E5 | Fig.13 暴露延迟 | — | 未开始（NCU 列无权限） |
 | E6 | Fig.14 warp 调度 | — | 未开始 |
 
@@ -159,3 +159,41 @@
 - **复现成功。** 轻量探针平均 1.037（论文 1.040），额外寄存器 3.5（论文 3.8），几乎一致。CUTLASS 和 Triton（按目标 kernel 统计）逐项和论文接近。
 - dmat 的开销比论文大（13.9 对 7.12），主要来自 PyTorch 小算子，CUTLASS 和 Triton 接近论文。
 - 统计时必须按目标 kernel 区分，否则 do_bench 之类的辅助 kernel 会抬高结果。
+
+---
+
+## E4 Fig.12 探针显存
+
+`--memusage` 模式：对每个 kernel 只算出探针 buffer 需要多大（grid × block 或 warp × 每单元字节数，记为 `[exec] probe-mem`），不真正运行插桩后的 kernel。每个模型取所有 kernel 中最大的那一项。
+原始显存取自模型脚本打印的 `max memory:`。
+
+### 1. 运行情况（2026-12-05，用户执行）
+- 命令：在 `dynamic/` 下执行 `nohup python ../repro_scripts/max_mem_collect.py > logs/max_mem.out 2>&1 &`。
+  脚本默认加 `--filter distribution:FillFunctor`，排除随机初始化（`rand_strided`）和 inductor 清 L2 用的两个辅助 kernel，口径和论文一致。
+- 96 次运行全部 `exit=0`，约 50 分钟（预计 3–4 小时）。结果 4.7G，在 `max_mem/results/`。
+- 插桩覆盖：8620 个 kernel 插桩成功，356 个被 `--filter` 排除，**没有插桩失败**。
+
+### 2. 结果（`python ../repro_scripts/compare_max_mem.py max_mem/results`）
+
+| 模型 | 原始显存（论文） | block_sched（论文） | gmem_bytes = tensorop（论文） | dmat（论文） |
+|---|---|---|---|---|
+| resnet-bs32 | 536MB（562MB） | 6.12MB（6.1MB） | 98MB（98MB） | 7.08GB（7.08GB） |
+| sd-bs1 | 2.12GB（2.11GB） | 3.12MB（3.1MB） | 50MB（50MB） | 1.78GB（1.78GB） |
+| mamba-bs32 | 5.57GB（**2.99GB**） | 5.5MB（5.5MB） | 88MB（88MB） | 2.45GB（2.45GB） |
+| llama1b-bs32 | 2.57GB（2.57GB） | 224KB（224KB） | 3.5MB（3.5MB） | 759MB（759MB） |
+| llama3b-bs32 | 6.29GB（6.29GB） | 384KB（384KB） | 6MB（6MB） | 1.05GB（1.05GB） |
+| llama8b-bs32 | 15.3GB（15.27GB） | 512KB（512KB） | 8MB（8MB） | 1.35GB（1.35GB） |
+| llama8b-bs128 | 15.5GB（15.52GB） | 2MB（2MB） | 32MB（32MB） | 2.75GB（2.75GB） |
+| llama8b-bs256 | 16.1GB（16.05GB） | 4MB（4MB） | 64MB（64MB） | 5.50GB（5.50GB） |
+
+### 3. 和上一轮对比
+| | 上一轮（不过滤） | 本轮（过滤） |
+|---|---|---|
+| 轻量探针 | 8 个模型都是 7.63MB / 122MB（被 FillFunctor 抬高） | 32 项全部和论文一致 |
+| dmat | 直接统计时 llama 系列被 DistributionNormal 抬到 3.9–5.9GB，手动排除后才一致 | 直接统计就和论文一致 |
+
+### 结论
+- **复现成功，而且是逐项一致。** 探针显存只由 grid 大小和探针的数据模型决定，是确定性的量，所以能够精确复现。
+- 上一轮的差异完全来自统计口径：基准框架的辅助 kernel 被插桩并计入。加上 `--filter` 后差异消失，这也证实了作者当时没有把这两类 kernel 计入（或者它们在作者环境里插桩失败）。
+- mamba 的原始显存实测 5.57GB，论文标注 2.99GB；作者 static trace 用同样方法算出的也是 5.57GB，所以这是论文作图时的标注问题，不是复现偏差。
+- 论文的结论"轻量探针的显存开销比模型显存小 2 到 4 个数量级，dmat 和模型显存相当"成立。

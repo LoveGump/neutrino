@@ -13,7 +13,7 @@
 | E1 | §4.6 块调度 + 优化 | `torch.zeros` 的调度开销；memset / persistent 两种优化 | block_sched | 5 次 + 1 次优化对比 | ~2 分钟 | ~10MB | [x] |
 | E2 | Fig.1 / Fig.11 DMAT | 4 种 attention 的访存时间线 | dmat | 4 次 | ~5 分钟 | ~30GB 峰值（出图后删 .bin） | [x] |
 | E3 | Table 3 kernel 开销 | 11 个负载 × 4 个探针的 slowdown 和额外寄存器 | 4 种 | 44 次 | ~15–30 分钟 | ~2GB | [x] |
-| E4 | Fig.12 探针显存 | 8 个模型配置 × 4 个探针的探针显存 | 4 种（`--memusage`） | 96 次 | ~3–4 小时 | ~5GB | [ ] |
+| E4 | Fig.12 探针显存 | 8 个模型配置 × 4 个探针的探针显存 | 4 种（`--memusage`） | 96 次 | ~3–4 小时（实测 50 分钟） | ~5GB | [x] |
 | E5 | Fig.13 暴露延迟 | 4 个负载 × 3 个探针的端到端延迟 | 3 种轻量 | 12 次 + 补充 | ~5 分钟 | ~1GB | [ ] |
 | E6 | Fig.14 warp 调度 | exclusive / shared block 的 warp 时间线和程序进度 | block_sched、program_progress | 3 次 | ~1 分钟 | ~0.6GB | [ ] |
 | — | Fig.13 NCU 对照列 | Nsight Compute 的暴露延迟 | — | — | — | — | [!] 无性能计数器权限 |
@@ -33,7 +33,7 @@
 
 ## 开跑前需要决定的事
 
-- E4：用 `--filter distribution:FillFunctor` 排除基准框架的辅助 kernel（和论文口径一致），还是照原脚本全量统计？
+- ~~E4：是否加 `--filter`~~ → 已决定加（2026-12-05）。
 - E5：原始 gemm 尺寸 2048³ 很短，epilogue 占比会偏高。是否同时补跑 4096³？
 - E5：trace 写到共享盘（和上一轮一致）还是本地 `/tmp`（更接近论文环境）？
 
@@ -87,3 +87,7 @@
 ### E3 kernel 开销（2026-12-05，用户执行）
 - 命令：在 `dynamic/kernel_overhead/` 下执行 `python main.py`（44 次），统计用 `python ../../repro_scripts/overhead_dynamic_filtered.py`，按 kernel 拆分用 `python ../../repro_scripts/overhead_by_kernel.py <负载>/<探针>/trace`。
 - 44 个组合都没有真正的插桩失败。结果和对比见 `results.md` 的 E3 一节。
+
+### E4 探针显存（2026-12-05，用户执行）
+- 命令：`nohup python ../repro_scripts/max_mem_collect.py > logs/max_mem.out 2>&1 &`（默认带 `--filter distribution:FillFunctor`），96 次全部 exit=0，约 50 分钟。
+- 32 项探针显存全部和论文一致。结果见 `results.md` 的 E4 一节。
