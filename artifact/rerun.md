@@ -9,7 +9,7 @@
 
 | # | 实验（论文编号） | 测什么 | 探针 | 运行次数 | 预计耗时 | 预计磁盘 | 状态 |
 |---|---|---|---|---|---|---|---|
-| E1 | §4.6 块调度 + 优化 | `torch.zeros` 的调度开销；memset / persistent 两种优化 | block_sched | 5 次 + 1 次优化对比 | ~2 分钟 | ~10MB | [ ] |
+| E1 | §4.6 块调度 + 优化 | `torch.zeros` 的调度开销；memset / persistent 两种优化 | block_sched | 5 次 + 1 次优化对比 | ~2 分钟 | ~10MB | [x] |
 | E2 | Fig.1 / Fig.11 DMAT | 4 种 attention 的访存时间线 | dmat | 4 次 | ~5 分钟 | ~30GB 峰值（出图后删 .bin） | [ ] |
 | E3 | Table 3 kernel 开销 | 11 个负载 × 4 个探针的 slowdown 和额外寄存器 | 4 种 | 44 次 | ~15–30 分钟 | ~2GB | [ ] |
 | E4 | Fig.12 探针显存 | 8 个模型配置 × 4 个探针的探针显存 | 4 种（`--memusage`） | 96 次 | ~3–4 小时 | ~5GB | [ ] |
@@ -39,3 +39,39 @@
 ## 运行记录
 
 （每项跑完在这里追加：日期、命令、耗时、结果、和论文 / 上一轮的对比、结论。）
+
+### E1 第 1 步：块调度诊断（2026-12-03，用户执行）
+- 命令：在 `dynamic/` 下执行 `neutrino -p block_sched --tracedir block_sched python block_sched/raw.py`，共 5 次。
+- 检查：5 次都只插桩了 1 个 kernel（FillFunctor），`python succeed` 且 `[callback] succeed`；probe-mem 2097152B = 32768 block × 4 warp × 16B。
+- 结果（block 数都是 32768）：
+
+| 运行 | Running | Scheduling | 调度占比 |
+|---|---|---|---|
+| Dec03_154903 | 561991 | 73002 | 11.5% |
+| Dec03_154928 | 563285 | 75173 | 11.8% |
+| Dec03_154937 | 562667 | 73086 | 11.5% |
+| Dec03_154943 | 561816 | 72696 | 11.5% |
+| Dec03_154955 | 562268 | 73870 | 11.6% |
+
+- 对比：论文 680869 / 142674（约 20%）；上一轮 artifact 版约 542k / 71k（约 13%）。新版结果稳定，和上一轮同一量级，占比比论文低。
+
+### E1 第 2 步：两种优化的对比（2026-12-05）
+- 环境变化：机器被调度到了另一个节点（`dsw-...-vtf27`），内核驱动变成 470.199.02，之前是 550。用户态 libcuda 仍然是 560.28.03，CUDA 12.6 能正常用。
+  在新节点上重跑 raw.py 两次，得到 564901 / 74368 和 564623 / 75438，和第 1 步一致。
+- 命令：`python ../repro_scripts/block_sched_opt.py`，约 7 秒。
+- 结果（`[profiler]` 是 GPU 端 kernel 时长，和 nsys 口径相同；每种 500 次取中位数，都检查过结果全为 0）：
+
+| 写法 | 本轮 | 加速 | 论文 | 上一轮 |
+|---|---|---|---|---|
+| torch.zeros（FillFunctor） | 31,840 ns | — | 34,493 ns | 31,840 ns |
+| cuMemsetD16 | 20,448 ns | 35.8% | 24,630 ns（28.6%） | 20,300 ns（36.2%） |
+| zero_init_persistent | 23,232 ns | 27.0% | 24,891 ns（27.8%） | 23,232 ns（27.0%） |
+
+  - `[event]` 口径：36,416 / 24,832 / 45,792 ns。persistent 反而变慢，因为 event 计时把 Triton Python launcher 的约 20µs host 开销也算进去了，不能作为 kernel 时长。
+- 补充对照（论文没有）：用 `block_sched/persist.py` 对 persistent kernel 插桩，命令是 `neutrino -p block_sched -k zero_init --tracedir block_sched/persist python block_sched/persist.py`，跑 3 次：
+  - No.block 108（等于 SM 数），Running 24,374 到 24,563 cycle，**Scheduling 0**；probe-mem 13,824B = 108 × 8 warp × 16B。
+  - 每个 SM 只跑一个 block，block 之间没有调度空档。这直接证明了 persistent 变快是因为消除了调度开销。
+  - 另外 3 个 failed 是被 `-k zero_init` 过滤掉的 PyTorch 辅助 kernel，属于预期。
+- 新发现的问题，已修复：新节点的 nvidia-smi 是 470 版本，不支持 `--query-gpu=compute_cap`。`probe/cuda.py` 的 `get_arch()` 拿到的是 `sm_Field "compute_cap" is not...`，ptxas 失败，**所有 kernel 都会插桩失败并静默回退**。
+  改法：优先读环境变量 `NEUTRINO_ARCH`，其次通过驱动 API `cuDeviceGetAttribute` 查 compute capability，最后才用 nvidia-smi。
+- 结论：E1 复现成功。调度占比 11.5%，论文 20%；两种优化分别快 35.8% 和 27.0%，论文约 28%。persistent 几乎和论文完全吻合。

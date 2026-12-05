@@ -27,15 +27,30 @@ def get_arch() -> str:
     sm_version = result.stdout.split("\n")[0].strip()
     major, minor = sm_version.split(".")
     """
-    # NOTE sometimes auto-detection like above will fail, so manually fix at the time
+    # NOTE env override, e.g. NEUTRINO_ARCH=sm_80
+    if os.environ.get("NEUTRINO_ARCH"):
+        return os.environ["NEUTRINO_ARCH"]
+    # NOTE `compute_cap` query field needs nvidia-smi >= 510, query the driver API
+    # (the real driver loaded by the hook) instead, fall back to nvidia-smi
+    try:
+        import ctypes
+        lib = ctypes.CDLL(os.environ.get("NEUTRINO_REAL_DRIVER", "libcuda.so.1"))
+        dev, major, minor = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        assert lib.cuInit(0) == 0 and lib.cuDeviceGet(ctypes.byref(dev), 0) == 0
+        # 75/76 := CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR/MINOR
+        assert lib.cuDeviceGetAttribute(ctypes.byref(major), 75, dev) == 0
+        assert lib.cuDeviceGetAttribute(ctypes.byref(minor), 76, dev) == 0
+        return f"sm_{major.value}{minor.value}"
+    except Exception:
+        pass
     result = subprocess.run(
         ['nvidia-smi', '--query-gpu=compute_cap', '--format=csv,noheader'],
-        stdout=subprocess.PIPE, 
+        stdout=subprocess.PIPE,
         text=True)
     # sm_version like `8.9`
     sm_version = result.stdout.split("\n")[0].strip()
     major, minor = sm_version.split(".")
-    return f"sm_{major}{minor}" 
+    return f"sm_{major}{minor}"
 
 def dump(workdir: str, name: str = "original", suffix: str = ".bin") -> str:
     """Extract PTX from cuda binaries (cubin or fatbin) via cuobjdump
