@@ -1,8 +1,9 @@
 # 新版 neutrino（main）重新复现：实验清单与进度
 
-- 代码：`repro-main` 分支（上游 main `4a82cd2` + 我们的修复），已推送到 `fork`
+- 代码：`repro-main` 分支（上游 main `4a82cd2` + 我们的修复），推送情况见 `worklog.md`
 - 环境：A100-SXM4-80GB，conda env `fjq_neutrino`（已安装 repro-main 版 neutrino）
 - 规则：按顺序一项一项做。每项开跑前确认命令，跑完汇报并暂停，等用户决定下一步。GPU 任务串行执行。
+- 相关文档：实验结果对比见 `results.md`，操作和代码修改记录见 `worklog.md`，架构和用法见 `architecture.md`。
 - 状态：`[ ]` 未开始，`[~]` 进行中，`[x]` 完成，`[!]` 受阻，`[-]` 跳过
 
 ## 总表
@@ -23,7 +24,7 @@
 
 | # | 论文值 | 上一轮（artifact 版 neutrino）| 本轮要特别关注 |
 |---|---|---|---|
-| E1 | Exec 680869 / Sched 142674 cycle，调度约 20%；两种优化约快 28% | 542k / 71k（约 13%）；memset 快 36%，persistent 快 27% | 新版测出的数是否和旧版一致 |
+| E1 | Exec 680869 / Sched 142674 cycle，调度占比 17.3%（正文写约 20%，按 Sched/Exec 算）；两种优化约快 28% | 542k / 71k（约 11.6%）；memset 快 36%，persistent 快 27% | 新版测出的数是否和旧版一致 |
 | E2 | 形态（RTX3080 上采集） | 4 张图形态一致 | 新版 callback 能否自动出图、图例是否带张量名 |
 | E3 | 轻量探针平均 1.04，dmat 平均 7.12 | 轻量 1.065，dmat 15.0；当时的 tensorop_count 实际测的是 gmem_bytes | 这次 tensorop 真的统计 mma；新版 DSL 的寄存器数 |
 | E4 | 各模型的柱上标注 | dmat 只算模型 kernel 时一致；轻量探针被清 L2 的 FillFunctor 抬到 7.63MB / 122MB | 是否加 `--filter` 按论文口径统计（开跑前决定） |
@@ -53,7 +54,7 @@
 | Dec03_154943 | 561816 | 72696 | 11.5% |
 | Dec03_154955 | 562268 | 73870 | 11.6% |
 
-- 对比：论文 680869 / 142674（约 20%）；上一轮 artifact 版约 542k / 71k（约 13%）。新版结果稳定，和上一轮同一量级，占比比论文低。
+- 对比：论文 680869 / 142674（占比 17.3%，正文写约 20%）；上一轮 artifact 版约 542k / 71k（约 11.6%）。新版结果稳定，和上一轮同一量级，占比比论文低。
 
 ### E1 第 2 步：两种优化的对比（2026-12-05）
 - 环境变化：机器被调度到了另一个节点（`dsw-...-vtf27`），内核驱动变成 470.199.02，之前是 550。用户态 libcuda 仍然是 560.28.03，CUDA 12.6 能正常用。
@@ -74,4 +75,4 @@
   - 另外 3 个 failed 是被 `-k zero_init` 过滤掉的 PyTorch 辅助 kernel，属于预期。
 - 新发现的问题，已修复：新节点的 nvidia-smi 是 470 版本，不支持 `--query-gpu=compute_cap`。`probe/cuda.py` 的 `get_arch()` 拿到的是 `sm_Field "compute_cap" is not...`，ptxas 失败，**所有 kernel 都会插桩失败并静默回退**。
   改法：优先读环境变量 `NEUTRINO_ARCH`，其次通过驱动 API `cuDeviceGetAttribute` 查 compute capability，最后才用 nvidia-smi。
-- 结论：E1 复现成功。调度占比 11.5%，论文 20%；两种优化分别快 35.8% 和 27.0%，论文约 28%。persistent 几乎和论文完全吻合。
+- 结论：E1 复现成功。调度占比 11.5%，论文 17.3%（正文约 20%）；两种优化分别快 35.8% 和 27.0%，论文约 28%。persistent 几乎和论文完全吻合。

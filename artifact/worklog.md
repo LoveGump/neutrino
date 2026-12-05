@@ -1,0 +1,65 @@
+# 本轮工作记录（新版 neutrino 重新复现）
+
+按时间顺序记录本轮做过的操作：改了什么代码、删了什么、提交和推送了什么。
+实验数字不放在这里，见 `results.md`。实验清单和进度见 `rerun.md`。上一轮（artifact 版）的完整过程见 `todo.md`。
+
+## 2026-12-03
+
+### 1. 清理旧产物
+- 删除 4 个动态 DMAT 原始 trace（`dynamic/dmat/trace/*/result/*.bin`，共 30.9G）。
+- 删除上一轮 `dynamic/` 下的全部中间文件和日志，约 9 万个文件、8.5G，包括 kernel 目录、trace、Triton 缓存、`event.log`、`process.log`、stdout/stderr、汇总 txt。只保留 md 和 `dynamic.zip` 里的原始脚本。
+- 删除上一轮的图和 csv，以及 `static/` 里我生成的 5 张图。被我重画覆盖的 8 张作者原图已从 `trace.zip` 恢复，现在 `static/` 和 `trace.zip` 逐字节一致。
+- 删除仓库里的旧构建产物：`build/`、`.eggs/`、`neutrino/build/`、`egg-info`、`src/{signature,unmodified}.c`。
+
+### 2. 切换到新版 neutrino
+- 从上游 `origin/main` 的最新提交 `4a82cd2` 建立本地 `main`，再在它上面建工作分支 `repro-main`。原来的 `artifact` 分支保留不动。
+- 用 main 的代码重装进 `fjq_neutrino`。重装前先删掉 site-packages 里的旧 neutrino，避免残留旧版的 `engine.py` 和 `*.toml`。
+- 添加远端 `fork` = `git@github.com:LoveGump/neutrino.git`（用户的 fork）。
+
+### 3. 冒烟测试发现的问题
+- main 不兼容 artifact 的旧 TOML 探针，实验脚本直接运行会报 `AssertionError`。
+- 内置工具改了名，`tensorop_count` 现在叫 `tensorop`。
+- 新版 `gmem_bytes` 遇到 `cp.async` 时，`BYTES` 占位符没被替换，ptxas 报错。结果是 CUTLASS 和 Triton 的 kernel 插桩失败并静默回退。
+- 内置工具的 callback 找不到；`tools/dmat` 安装后没有执行权限；三个 callback 会崩溃。
+- `program_progress` 探针插在 `bra` 之后，分支一跳转就执行不到。
+- 上一轮的口径问题：artifact 的 `kernel_overhead/tensorop_count.toml` 和 `exposed_latency/tensorop_count.toml` 跟 `gmem_bytes.toml` 逐字节相同。所以上一轮 Table 3 和 Fig.13 的 "tensorop_count" 列测的其实是 gmem_bytes。
+
+### 4. 修改 neutrino 本身（提交 `87c682f`）
+| 文件 | 修改 |
+|---|---|
+| `neutrino/build.py` | 也在 `$CUDA_HOME` 和 `$CONDA_PREFIX` 下找 `cuda.h`；自动创建 `build/` |
+| `neutrino/probe/cuda.py` | `cp.async` 的 `BYTES` 用它的 cp-size 操作数替换 |
+| `neutrino/cli.py` | 内置工具的 callback 到 tools 目录里找，并改成绝对路径；新增 `--no-callback`；自动创建 `--tracedir` 的上级目录 |
+| `neutrino/tools/block_sched_callback.py` | 按 smid 建 SM 列表，只对实际用到的 SM 取平均，修复下标越界 |
+| `neutrino/tools/gmem_bytes_analysis.py` | 按新的 trace section 格式 `{u32 size, u32 warpDiv, u64 offset}` 读取 |
+| `neutrino/tools/dmat_callback.py` | 没有 `tensor.trace` 也能出图；`dmat` 不可执行时重新编译；修复小 kernel 上的除零 |
+| `neutrino/tools/program_progress.py` | 改成在 `bra` 之前采样 |
+| `neutrino/tools/dmat` | 加上执行权限 |
+| `.gitignore` | 忽略构建产物 |
+
+### 5. 适配实验脚本（提交 `3da5d9d`）
+- `dynamic/{kernel_overhead,exposed_latency,max_mem,warp_sched}/main.py`：旧 TOML 探针换成内置 DSL 工具。`tensorop_count` 映射到 `tensorop`，`program_progress.toml` 换成 `program_progress`。exposed_latency 加上 `--no-callback`，和原来没有分析脚本的口径保持一致。
+- `repro_scripts/`：`exposed_latency_neutrino.py`、`max_mem_collect.py` 同样适配新接口。`overhead_dynamic_filtered.py` 里 dmat 额外寄存器的计算改为 probed − pruned，修正原来的符号错误。
+- 同时把实验脚本和 md 记录纳入 git。大文件不纳入：zip、torch wheel、作者 trace、CUTLASS、论文。
+
+### 6. 其他提交
+- `71fac51`：在 todo.md 里记录这次适配。
+- `7d15bc2`：`.gitignore` 加入大文件和实验输出；新增 `rerun.md`（实验清单）。
+- `694dee8`：新增 `architecture.md`（main 版的架构和用法）；在 `guide.md` 和 `commands.md` 开头注明它们写的是旧版用法。
+- 推送：`87c682f`、`3da5d9d`、`71fac51`、`7d15bc2` 已推送到 `fork/repro-main`。
+
+## 2026-12-05
+
+### 7. E1 块调度（结果见 `results.md`）
+- 第 1 步由用户执行：5 次 `neutrino -p block_sched`。我检查了 trace，并用 callback 复算。
+- 第 2 步由我执行：`block_sched_opt.py` 优化对比。另外新增 `dynamic/block_sched/persist.py`，用 block_sched 对 persistent kernel 插桩作补充对照。
+
+### 8. 节点变化和修复（提交 `eea51b1`）
+- 机器被调度到另一个节点，内核驱动从 550 变成 470.199.02。470 版的 nvidia-smi 不支持 `--query-gpu=compute_cap`，`get_arch()` 拿到的是一段错误文本，ptxas 失败，**所有 kernel 都插桩失败并静默回退**。
+- 修复 `neutrino/probe/cuda.py` 的 `get_arch()`：先读环境变量 `NEUTRINO_ARCH`，再用驱动 API `cuDeviceGetAttribute` 查询，最后才用 nvidia-smi。
+- 在新节点上重跑 raw.py 两次，结果和旧节点一致，说明节点变化不影响结论。
+- 未推送：`694dee8`、`eea51b1`。
+
+## 当前状态
+- 分支 `repro-main`，本地比 `fork` 多 2 个提交（`694dee8`、`eea51b1`）。
+- 完成 E1；下一项是 E2 DMAT。
