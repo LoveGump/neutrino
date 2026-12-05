@@ -7,7 +7,7 @@ Differences from the notebook cell:
   * traces are moved, not copied, to avoid doubling disk usage
 Layout matches static/max_mem, so repro_scripts/fig11_max_mem.py can analyze it
 when run with BASE pointing at max_mem/results.
-Run from artifact/dynamic/.
+Run from artifact/dynamic/:  python ../repro_scripts/max_mem_collect.py [--filter a:b] [model ...]
 """
 import os
 import shutil
@@ -19,15 +19,26 @@ OUT = "max_mem/results"
 TESTS = ["block_sched", "gmem_bytes", "tensorop_count", "dmat"]
 MODELS = ["resnet-bs32", "sd-bs1", "mamba-bs32", "llama1b-bs32", "llama3b-bs32",
           "llama8b-bs32", "llama8b-bs128", "llama8b-bs256"]
-if len(sys.argv) > 1:
-    MODELS = sys.argv[1:]
+# Exclude benchmark-harness kernels so that the max comes from model kernels, as in the
+# paper: FillFunctor (inductor L2 flush in benchmark_gpu) and Distribution* (rand_strided
+# inputs). Override with `--filter <a:b>`, or `--filter ""` to instrument everything.
+FILTER = "distribution:FillFunctor"
+args = sys.argv[1:]
+if "--filter" in args:
+    i = args.index("--filter")
+    FILTER = args[i + 1]
+    args = args[:i] + args[i + 2:]
+if args:
+    MODELS = args
+print(f"[info] filter = {FILTER!r}, models = {MODELS}", flush=True)
 
 for model in MODELS:
     for test in TESTS:
         for sub in sorted(os.listdir(os.path.join(BASE, model))):
             dst = os.path.join(OUT, model, test, sub[:-3])
             os.makedirs(dst, exist_ok=True)
-            cmd = ["neutrino", "-p", {"tensorop_count": "tensorop"}.get(test, test), "--memusage", sys.executable, os.path.join(BASE, model, sub)]
+            cmd = ["neutrino", "-p", {"tensorop_count": "tensorop"}.get(test, test), "--memusage",
+                   *(["--filter", FILTER] if FILTER else []), sys.executable, os.path.join(BASE, model, sub)]
             print(" ".join(cmd), flush=True)
             res = subprocess.run(cmd, stderr=subprocess.PIPE, stdout=subprocess.PIPE)
             err = res.stderr.decode(errors="ignore")
