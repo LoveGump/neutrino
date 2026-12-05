@@ -12,7 +12,7 @@
 |---|---|---|---|---|---|---|---|
 | E1 | §4.6 块调度 + 优化 | `torch.zeros` 的调度开销；memset / persistent 两种优化 | block_sched | 5 次 + 1 次优化对比 | ~2 分钟 | ~10MB | [x] |
 | E2 | Fig.1 / Fig.11 DMAT | 4 种 attention 的访存时间线 | dmat | 4 次 | ~5 分钟 | ~30GB 峰值（出图后删 .bin） | [x] |
-| E3 | Table 3 kernel 开销 | 11 个负载 × 4 个探针的 slowdown 和额外寄存器 | 4 种 | 44 次 | ~15–30 分钟 | ~2GB | [ ] |
+| E3 | Table 3 kernel 开销 | 11 个负载 × 4 个探针的 slowdown 和额外寄存器 | 4 种 | 44 次 | ~15–30 分钟 | ~2GB | [x] |
 | E4 | Fig.12 探针显存 | 8 个模型配置 × 4 个探针的探针显存 | 4 种（`--memusage`） | 96 次 | ~3–4 小时 | ~5GB | [ ] |
 | E5 | Fig.13 暴露延迟 | 4 个负载 × 3 个探针的端到端延迟 | 3 种轻量 | 12 次 + 补充 | ~5 分钟 | ~1GB | [ ] |
 | E6 | Fig.14 warp 调度 | exclusive / shared block 的 warp 时间线和程序进度 | block_sched、program_progress | 3 次 | ~1 分钟 | ~0.6GB | [ ] |
@@ -83,3 +83,7 @@
   另有 `Dec05_141229_27650` 误用 `-k attn`，没有采到数据。
 - 结果和对比见 `results.md` 的 E2 一节。4 张图都自动生成，形态一致。
 - 磁盘：4 个 .bin 共 30G，剩余 34G（共享盘被别人占用，降得很快）。
+
+### E3 kernel 开销（2026-12-05，用户执行）
+- 命令：在 `dynamic/kernel_overhead/` 下执行 `python main.py`（44 次），统计用 `python ../../repro_scripts/overhead_dynamic_filtered.py`，按 kernel 拆分用 `python ../../repro_scripts/overhead_by_kernel.py <负载>/<探针>/trace`。
+- 44 个组合都没有真正的插桩失败。结果和对比见 `results.md` 的 E3 一节。

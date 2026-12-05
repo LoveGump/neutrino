@@ -13,7 +13,7 @@
 |---|---|---|---|
 | E1 | §4.6 块调度和优化 | 调度占 11.5%（论文 20%）；memset 快 35.8%，persistent 快 27.0%（论文约 28%） | 完成 |
 | E2 | Fig.1 / Fig.11 DMAT | 4 张图都自动生成；形态和论文的结论一致（v2 流水线更好、shared block 有拖尾、MemEff 的 K/V 读取更分散、v1 的 I/O 更集中） | 完成 |
-| E3 | Table 3 kernel 开销 | — | 未开始 |
+| E3 | Table 3 kernel 开销 | 轻量探针 33 项平均 1.037（论文 1.040），额外寄存器 3.5（论文 3.8）；dmat 平均 13.9（论文 7.12），CUTLASS/Triton 接近论文，PyTorch 小算子偏大 | 完成 |
 | E4 | Fig.12 探针显存 | — | 未开始 |
 | E5 | Fig.13 暴露延迟 | — | 未开始（NCU 列无权限） |
 | E6 | Fig.14 warp 调度 | — | 未开始 |
@@ -97,3 +97,65 @@
 - **复现成功。** 4 张 DMAT 图都能自动生成，形态和论文的三条结论一致：v2 的流水线更规整，shared block 拖尾更长，MemEff 的访存比 v1 更分散、更耗时。
 - 新版 neutrino 改进了：callback 自动出图。
 - 局限：C++ 算子（PyTorch SDPA）拿不到张量名，图例只有 Unknown。
+
+---
+
+## E3 Table 3 kernel 开销和额外寄存器
+
+`--benchmark` 模式下，每次 launch 先跑插桩版（probed），再跑去掉探针、编译配置相同的版本（pruned）。slowdown = probed ÷ pruned。
+额外寄存器 = ptxas 报告的 probed − pruned。统计时跳过每个 kernel 的首次 launch（prologue > 100ms，包含 JIT 时间）。
+
+### 1. 运行检查（2026-12-05，用户执行 `python main.py`）
+- 44 个组合全部完成。目标 kernel 都 `python succeed`；所有 `failed` 都是被 `--filter distribution:copy` 排除的 kernel，**没有真正的插桩失败**。
+- `tensorop_count` 这次用的是新版 `tensorop` 探针，插在 `mma.sync.aligned` 上，真正在统计 Tensor Core 指令。上一轮误用了 gmem_bytes。
+
+### 2. 结果（slowdown / 额外寄存器）
+
+| 负载 | block_sched | tensorop_count | gmem_bytes | dmat |
+|---|---|---|---|---|
+| **CUTLASS** GEMM | 0.995 / +4（论文 1.000 / +4） | 0.993 / +2（0.987 / +4） | 0.981 / +4（0.987 / +4） | 9.89 / +4（8.89 / +1） |
+| Stream-K GEMM | 1.000 / +12（1.005 / +12） | 1.002 / +0（1.002 / +12） | 0.991 / +12（1.003 / +12） | 10.89 / +8（10.37 / +6） |
+| Conv2D | 1.021 / +0（1.033 / +0） | 1.065 / +0（1.093 / +0） | 1.070 / +0（1.106 / +0） | 2.60 / +1（2.75 / +28 spill） |
+| **Triton** Group-GEMM* | 0.990 / +0（0.980 / +8 spill） | 0.994 / +0（0.980 / +8 spill） | 0.989 / +0（0.980 / +8 spill） | 7.57 / +1（8.36 / +516 spill） |
+| Flash-Attn-v2* | 1.002 / +2（1.000 / +2） | 1.015 / +1（1.026 / +2） | 1.014 / +2（1.026 / +2） | 3.49 / +1（2.94 / +1.5） |
+| **PyTorch** Batch/LayerNorm | 1.061 / +4.6（1.025 / +4.6） | 1.091 / +3.1（1.095 / +3.5） | 1.090 / +4.0（1.098 / +3.3） | 10.54 / +5.4（5.44 / +4.7） |
+| SoftMax | 1.002 / +5（1.000 / +4.5） | 0.997 / +2（1.001 / +3.5） | 1.001 / +4（1.001 / +3.5） | 54.85 / +7（13.16 / +8） |
+| Sum | 1.105 / +6（1.065 / +4） | 1.117 / +5（1.039 / +2） | 1.109 / +4（1.039 / +2.7） | 7.19 / +6.5（4.46 / +8.7） |
+| Max/AvgPool | 1.230 / +7（1.041 / +3） | 1.087 / +6（1.388 / +2） | 1.088 / +6（1.388 / +2） | 16.64 / +2（7.26 / +4） |
+| Embedding | 1.003 / +6（1.007 / +6） | 1.003 / +4（1.001 / +4） | 1.005 / +4（1.000 / +2） | 17.13 / +3（9.12 / +6） |
+| Gather | 1.010 / +4（0.960 / +5） | 1.055 / +2（0.996 / +2） | 1.056 / +1（0.978 / +2） | 12.37 / +2（5.57 / +6） |
+
+括号里是论文值。*Triton 两行只统计目标 kernel（`gmm` / `_attn_fwd`），原因见下文。
+
+### 3. 汇总
+
+| | 论文 | 上一轮 | **本轮** |
+|---|---|---|---|
+| 轻量探针 33 项平均 slowdown | 1.040 | 1.065 | **1.037** |
+| 轻量探针平均额外寄存器 | 3.78 | 4.38 | **3.54** |
+| dmat 11 项平均 slowdown | 7.12 | 15.0 | **13.9** |
+
+### 4. 发现
+
+**(1) Triton 负载混入了 do_bench 清 L2 用的 kernel**
+- 用 `overhead_dynamic_filtered.py` 直接统计时，attn 和 gmm 的 tensorop/gmem_bytes 是 1.22。按 kernel 名拆开（新脚本 `repro_scripts/overhead_by_kernel.py`）后发现，这里混进了一半来自 `vectorized_elementwise_kernel<FillFunctor>`。它是 Triton `do_bench` 每次计时前清 L2 cache 用的 kernel，自身 slowdown 是 1.44。
+- 只看目标 kernel：attn 1.002 到 1.015，gmm 0.989 到 0.994，**和论文一致**。
+- 上一轮的 1.21 / 1.22 也是同一个原因。当时以为是"tensorop_count 误用 gmem_bytes 导致两列相同"，其实两列相同的主要原因是都被 FillFunctor 主导了。
+- 作者 static trace 里，这个 kernel 也被插桩了（triton_op 的 event.log 里有 FillFunctor），所以论文的 Triton 数字很可能也是按目标 kernel 统计的。
+
+**(2) Group-GEMM 的寄存器溢出**
+- 论文写 +8（spill）。本轮 gmm 在 pruned 版本里就已经用满 254 个寄存器，并且有 16 字节 spill；轻量探针的 probed 是 254 个寄存器、24 字节 spill，所以"额外寄存器"显示为 0，实际代价体现为多出的 8 字节 spill。
+- dmat 的 probed 有 2232 字节 spill，论文是 +516 spill，量级不同，但都说明 dmat 在寄存器已满的 kernel 上会引起严重溢出。
+
+**(3) PyTorch 小算子的 dmat 偏大**
+- softmax 54.9 倍（论文 13.2），pool 16.6 倍（7.3），embedding 17.1 倍（9.1）。CUTLASS 和 Triton 都接近论文。
+- 这些 kernel 只有几十微秒，访存指令占比高。dmat 每次访存都写 16 字节到全局内存，会和原 kernel 争带宽。A100 和 RTX3080 的访存子系统不同，这类差异会被放大。原因还没有进一步验证。
+
+**(4) 部分 PyTorch 轻量探针偏大**
+- pool/block_sched 1.23（论文 1.04）、sum 1.10–1.12（论文 1.04–1.07）。
+- 按 kernel 拆开后：sum 的主 reduce kernel 是 1.02，另一个小 reduce kernel 是 1.35；pool 的两个 kernel 都在 1.2 左右。block_sched 只在 kernel 开头和结尾各插一次，开销应该很小，偏大的原因可能是 kernel 很短，两次读 clock 和一次写全局内存的固定开销占比高。
+
+### 结论
+- **复现成功。** 轻量探针平均 1.037（论文 1.040），额外寄存器 3.5（论文 3.8），几乎一致。CUTLASS 和 Triton（按目标 kernel 统计）逐项和论文接近。
+- dmat 的开销比论文大（13.9 对 7.12），主要来自 PyTorch 小算子，CUTLASS 和 Triton 接近论文。
+- 统计时必须按目标 kernel 区分，否则 do_bench 之类的辅助 kernel 会抬高结果。

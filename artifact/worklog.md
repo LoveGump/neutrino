@@ -66,6 +66,11 @@
 - 结果写入 `results.md`。
 - 经用户同意，删除了 4 个 `.bin`（30G）、误用 `-k` 的空目录 `Dec05_141229_27650` 和 `__pycache__`。保留 `.png`、`.dmat`（重画图只需要它）和日志。磁盘剩余从 34G 回到 62G。
 
+### 10. E3 kernel 开销（用户执行，我负责分析）
+- 检查了 44 个 trace 的插桩覆盖率，确认 tensorop 探针插在 `mma.sync.aligned` 上。
+- 发现 Triton 负载的平均值被 do_bench 的 FillFunctor 抬高。新增 `repro_scripts/overhead_by_kernel.py`，按 kernel 名拆分统计。
+- 结果写入 `results.md`。
+
 ## 当前状态
 - 分支 `repro-main`，本地比 `fork` 多 2 个提交（`694dee8`、`eea51b1`）。
-- 完成 E1、E2；下一项是 E3 kernel 开销。
+- 完成 E1、E2、E3；下一项是 E4 探针显存。
