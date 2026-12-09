@@ -90,6 +90,12 @@
 - `results.md` 写完 E5、E6 和总结。
 - `.gitignore` 加入 Triton 缓存 `artifact/dynamic/cache/` 和 `trace_shared/`。
 
+### 15. 复现报告 PPT
+- `ppt/neutrino_repro.pptx`，18 页。生成脚本 `ppt/make_charts.py`（对比图）和 `ppt/make_ppt.py`（组装）。
+- 图片来源：论文图从 `paper.pdf` 300 dpi 直接截取；本轮的 DMAT 图和 warp 调度图用原始 PNG；对比图从 `dynamic/logs/*.txt` 和 csv 生成。论文数值在脚本里逐项注明页码。
+- 为此把各实验的分析输出存成了 `dynamic/logs/e1_*.txt`、`e3_*.txt`、`e4_*.txt`、`e5_*.txt`。
+- 核对论文 Fig.13 原图时发现：此前 E5 用的"论文值"取自 artifact 的 static csv，和论文图不一样，论文的 GEMM 是 4096³。`results.md` 已更正：同规模下 12 组里有 11 组低于论文的 NCU 值。
+
 ## 当前状态
 - 分支 `repro-main`，本地比 `fork` 多 2 个提交（`694dee8`、`eea51b1`）。
 - **E1–E6 全部完成。** NCU 对照列因为没有性能计数器权限没法做。
