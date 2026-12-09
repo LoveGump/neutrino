@@ -15,8 +15,8 @@
 | E2 | Fig.1 / Fig.11 DMAT | 4 张图都自动生成；形态和论文的结论一致（v2 流水线更好、shared block 有拖尾、MemEff 的 K/V 读取更分散、v1 的 I/O 更集中） | 完成 |
 | E3 | Table 3 kernel 开销 | 轻量探针 33 项平均 1.037（论文 1.040），额外寄存器 3.5（论文 3.8）；dmat 平均 13.9（论文 7.12），CUTLASS/Triton 接近论文，PyTorch 小算子偏大 | 完成 |
 | E4 | Fig.12 探针显存 | 加 `--filter distribution:FillFunctor` 后，8 个模型 × 4 个探针共 32 项探针显存**全部和论文一致**；原始显存 7/8 一致（mamba 是论文标注问题） | 完成 |
-| E5 | Fig.13 暴露延迟 | — | 未开始（NCU 列无权限） |
-| E6 | Fig.14 warp 调度 | — | 未开始 |
+| E5 | Fig.13 暴露延迟 | kernel 本身只慢 1.00–1.13 倍；总暴露延迟 1.5–42 倍，大头是每次 launch 固定的 cuMemAlloc/Free 和写盘（约 1–12ms），短 kernel 上被放大；12 组里 10 组低于论文 NCU 值 | 完成（NCU 列无权限） |
+| E6 | Fig.14 warp 调度 | exclusive 的 CDF 很陡（p99/p50 = 1.03），shared 有长尾（1.08，max/p50 = 1.10），吞吐先慢后快两阶段，和论文一致 | 完成 |
 
 ---
 
@@ -197,3 +197,109 @@
 - 上一轮的差异完全来自统计口径：基准框架的辅助 kernel 被插桩并计入。加上 `--filter` 后差异消失，这也证实了作者当时没有把这两类 kernel 计入（或者它们在作者环境里插桩失败）。
 - mamba 的原始显存实测 5.57GB，论文标注 2.99GB；作者 static trace 用同样方法算出的也是 5.57GB，所以这是论文作图时的标注问题，不是复现偏差。
 - 论文的结论"轻量探针的显存开销比模型显存小 2 到 4 个数量级，dmat 和模型显存相当"成立。
+
+---
+
+## E5 Fig.13 暴露延迟
+
+测的是"用户能感受到的总耗时"：每次 launch 的 prologue（分配并清零探针 buffer）+ kernel（插桩后）+ epilogue（拷回 trace 并写盘），除以不插桩时的原始耗时。每个组合取所有 launch 的中位数，跳过首次 launch（含 JIT）。
+论文还和 NCU 对比；本机没有性能计数器权限，NCU 列跑不了，只能和论文里的 NCU 值比。
+
+### 1. 运行情况（2026-12-09，我执行）
+- 命令：在 `dynamic/exposed_latency/` 下执行 `python ../../repro_scripts/exposed_latency_neutrino.py --tracedir /tmp/nt_el --out run_tmp attn gmm gemm conv gemm4096`，3 分 10 秒。
+  采集脚本新增了 `--tracedir`、`--out` 和负载参数，以及 `gemm4096` 补充负载。
+- 15 个组合全部 exit=0，目标 kernel 都插桩成功；attn/gmm 的 2 个 failed 是被 `-k` 排除的初始化 kernel。
+- 汇总：`python ../../repro_scripts/exposed_latency_summary.py run_tmp attn gmm conv gemm gemm4096`。
+- 对照组：`run_shared`（trace 写到共享盘，跑了 gemm、conv）、`run_tmp2`（gemm 在 /tmp 上再跑一次，看波动）。
+
+### 2. 结果（总暴露延迟 ÷ original，三列依次是 thr_sched / tensor_count / gmem_bytes）
+
+| 负载 | 本轮（/tmp） | 论文 Neutrino | 论文 NCU | 本轮 kernel ÷ original |
+|---|---|---|---|---|
+| attn | 1.46 / 2.99 / 2.19 | 1.39 / 2.38 / 2.56 | 2.31 / 5.69 / 4.76 | 1.00 / 1.12 / 1.11 |
+| gmm | 1.75 / 1.88 / 1.81 | 1.36 / 1.38 / 1.42 | 3.47 / 13.10 / 7.97 | 1.13 / 1.12 / 1.11 |
+| conv | 2.90 / 10.46 / 5.37 | 1.33 / 4.60 / 4.59 | 7.86 / 13.02 / 19.14 | 1.01 / 1.01 / 1.00 |
+| gemm（2048³） | 42.5 / 16.5 / 35.7 | 1.48 / 2.71 / 2.79 | 16.37 / 29.10 / 22.85 | 1.09 / 1.07 / 1.06 |
+| gemm4096（补充） | 9.11 / 6.66 / 8.41 | — | — | 1.01 / 1.01 / 1.01 |
+
+对照组：gemm 共享盘 17.2 / 14.6 / 16.5，/tmp 第二次 9.9 / 26.4 / 16.6；conv 共享盘 1.83 / 3.27 / 7.25。
+
+### 3. 分析
+
+**(1) kernel 本身的开销很小，和 E3 一致**
+- 插桩后 kernel 只慢 1.00–1.13 倍。论文 Fig.13 的 kernel 段也很小，这部分复现成功。
+
+**(2) 总暴露延迟被每次 launch 的固定开销主导**
+- 每次 launch，hook driver 都要 `cuMemAlloc` 加 `cuMemsetD32` 分配探针 buffer，结束时 `cuMemcpyDtoH`、`fwrite` 写盘，再 `cuMemFree`（`src/cuda.c:558-660`）。
+- 在本机单独测：`cuMemAlloc` 一次约 2.0ms，`cuMemFree` 约 1.4ms，和 buffer 大小几乎无关（16KB 和 64MB 一样）。论文环境的 prologue 只有 0.02–0.27ms，本轮是 0.03–2.35ms；epilogue 论文 0.08–5.5ms，本轮 0.5–11.9ms。
+- 这些固定开销约 1–5ms，对 0.1ms 的 gemm 来说就是几十倍，对 3.7ms 的 attn 只是 1.5–3 倍。gemm 换成 4096³（0.6ms）后，从 16–42 倍降到 7–9 倍，印证了这一点。
+- 论文的 gemm original 是 0.73ms，比本机 2048³ 的 0.103ms 长 7 倍，说明论文用的规模更大，固定开销占比更低。
+
+**(3) 结果波动大，写到 /tmp 也没有帮助**
+- 同样的 gemm 配置，三次分别得到 42.5 / 17.2 / 9.9 倍（thr_sched），波动来自 prologue 和 epilogue，kernel 段很稳定。
+- 本机 `/tmp` 写 8KB 的中位延迟是 0.73ms，共享盘是 0.30ms，`/tmp` 反而更慢（11-30 测的是共享盘 0.26ms、/tmp 0.05ms，节点换过）。所以把 trace 放到本地盘这个建议在这台机器上不成立。
+
+**(4) 和 NCU 比**
+- 12 组里 10 组低于论文 NCU 值，例外是 gemm 的 thr_sched（42.5 对 16.4）和 gmem_bytes（35.7 对 22.9）；它们正是固定开销被放大最多的组合。
+- 论文的核心结论"Neutrino 的暴露延迟远低于 NCU"在 kernel 足够长时成立（attn、gmm、conv 全部满足）。
+
+### 结论
+- **部分复现。** kernel 段的开销复现成功（1.00–1.13 倍）；总暴露延迟的绝对值比论文大，主要原因是本机 CUDA 驱动的 `cuMemAlloc`/`cuMemFree` 每次约 2ms 和写盘的延迟。这是环境因素，不是 neutrino 探针本身的开销。
+- 改进方向（未实施）：hook driver 可以缓存探针 buffer 跨 launch 复用，避免每次分配和释放。
+
+---
+
+## E6 Fig.14 warp 调度和拖尾
+
+对同一个 Triton FlashAttn-v2（batch 4、32 head、序列 4096、head_dim 128），比较两种配置：
+- **exclusive**：BLOCK 128×128、3 stages、8 warps，每个 SM 同时只能放一个 block；
+- **shared**：BLOCK 128×64、2 stages、4 warps，一个 SM 可以同时放多个 block，它们共享 SM 资源。
+用 `block_sched` 采每个 warp 的完成时间，画 CDF（Fig.14A/B）；用 `program_progress`（在每条 `bra` 前记录 clock）还原 block 内循环的推进速度（Fig.14C/D）。
+
+### 1. 运行情况（2026-12-09，我执行）
+- 命令：在 `dynamic/warp_sched/` 下执行 `python main.py`（18 秒），再画图：
+  `python warp_sched/fig13a.py <exclusive .bin>`、`fig13b.py <shared .bin>`、`fig13cd_raw.py <shared_acc .bin>`（在 `dynamic/` 下运行）。
+- 3 个 trace 的目标 kernel 都插桩成功；每个唯一的 failed 是被 `-k attn` 排除的初始化 kernel。
+- 图：`dynamic/warp_sched/fig13{a,b,c,d,d-sub}.png`（文件名沿用 artifact 的旧编号）。
+
+### 2. 结果
+
+| | block 数 | warp/block | p50 完成时间 | p99 | max | p99/p50 | max/p50 |
+|---|---|---|---|---|---|---|---|
+| exclusive | 4096 | 8 | 195,611 | 200,646 | 201,973 | 1.03 | 1.03 |
+| shared | 4096 | 4 | 414,726 | 449,300 | 454,693 | 1.08 | 1.10 |
+
+（单位是 cycle，按 block 第 0 个 warp 统计；108 个 SM，每个 SM 平均 37.9 个 block。）
+
+- Fig.14A（exclusive）：CDF 几乎是一条竖线，0% 到 95% 都集中在 194k–198k。
+- Fig.14B（shared）：CDF 明显更斜，0% 在 372k，50% 在 415k，100% 拖到 455k。完成时间更分散，有长尾。
+- Fig.14C（shared 的吞吐）：每条曲线前段约 1800–1900 GFLOP/s，某个时刻跳到 2150–2300 GFLOP/s，跳变时刻在不同 block 之间从 5 万到 37 万 cycle 不等，**先慢后快两阶段**。
+- Fig.14D（block 内循环的推进）：同样能看到每个 block 的循环先慢后快。原因是同一 SM 上的其他 block 结束后，剩下的 block 独占资源，速度提高。
+
+### 3. 和论文、上一轮对比
+- 论文的三个现象（exclusive 的 CDF 陡、shared 有长尾、吞吐两阶段）全部能看到。上一轮的结果是 exclusive 约 2.1–2.3e5、shared 在 4.2e5 附近有长尾，和本轮一致。
+- 本轮的 `program_progress` 探针插在 `bra` 之前（修复后），采样不会因为分支跳转而丢失。13c/13d 的两阶段形态和上一轮一致。
+
+### 结论
+- **复现成功。** shared block 的拖尾效应和两阶段吞吐都能观察到。这是 block 级时间戳才能看到的现象，NCU 和 nsys 给不出。
+
+---
+
+## 总结
+
+| 论文图表 | 结论 | 复现程度 |
+|---|---|---|
+| §4.6 块调度 | 调度开销可观；两种优化分别快 35.8% / 27.0%（论文约 28%）；persistent 插桩后调度开销降为 0 | 成功 |
+| Fig.1 / Fig.11 DMAT | 4 种 attention 的访存形态和论文结论一致 | 成功（只比较形态） |
+| Table 3 kernel 开销 | 轻量探针 1.037（论文 1.040）；dmat 13.9（论文 7.12） | 轻量探针成功；dmat 在 PyTorch 小算子上偏大 |
+| Fig.12 探针显存 | 32 项全部一致 | 成功（逐项一致） |
+| Fig.13 暴露延迟 | kernel 段 1.00–1.13 倍；总量受每次 launch 固定开销影响大 | 部分成功；NCU 列无权限 |
+| Fig.14 warp 调度 | exclusive 陡、shared 拖尾、两阶段吞吐 | 成功 |
+
+### 本轮对 neutrino（main）做的修复
+详见 `worklog.md`：cp.async 的 `BYTES` 替换（gmem_bytes 在 CUTLASS/Triton 上原来插桩失败）、GPU 架构检测（470 驱动下全部插桩失败）、callback 路径与崩溃、program_progress 插入位置、构建脚本。
+
+### 统计口径的经验
+1. 每次运行都要检查 `event.log` 的 succeed/failed，并区分"被过滤"和"真失败"。插桩失败会静默回退。
+2. 计时类统计要跳过首次 launch（含 JIT），还要按目标 kernel 区分，排除 do_bench、inductor 等框架的辅助 kernel（E3、E4 的差异都来自这里）。
+3. 暴露延迟受驱动和磁盘的固定开销影响大，短 kernel 上会被放大，需要多跑几次看分布。

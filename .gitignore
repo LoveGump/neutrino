@@ -33,3 +33,5 @@ artifact/dynamic/exposed_latency/*/
 artifact/dynamic/exposed_latency/*_dynamic.csv
 artifact/dynamic/warp_sched/trace/
 artifact/dynamic/warp_sched/*.png
+artifact/dynamic/cache/
+artifact/dynamic/exposed_latency/trace_shared/

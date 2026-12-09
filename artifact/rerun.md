@@ -14,8 +14,8 @@
 | E2 | Fig.1 / Fig.11 DMAT | 4 种 attention 的访存时间线 | dmat | 4 次 | ~5 分钟 | ~30GB 峰值（出图后删 .bin） | [x] |
 | E3 | Table 3 kernel 开销 | 11 个负载 × 4 个探针的 slowdown 和额外寄存器 | 4 种 | 44 次 | ~15–30 分钟 | ~2GB | [x] |
 | E4 | Fig.12 探针显存 | 8 个模型配置 × 4 个探针的探针显存 | 4 种（`--memusage`） | 96 次 | ~3–4 小时（实测 50 分钟） | ~5GB | [x] |
-| E5 | Fig.13 暴露延迟 | 4 个负载 × 3 个探针的端到端延迟 | 3 种轻量 | 12 次 + 补充 | ~5 分钟 | ~1GB | [ ] |
-| E6 | Fig.14 warp 调度 | exclusive / shared block 的 warp 时间线和程序进度 | block_sched、program_progress | 3 次 | ~1 分钟 | ~0.6GB | [ ] |
+| E5 | Fig.13 暴露延迟 | 4 个负载 × 3 个探针的端到端延迟 | 3 种轻量 | 12 次 + 补充 | ~5 分钟 | ~1GB | [x] |
+| E6 | Fig.14 warp 调度 | exclusive / shared block 的 warp 时间线和程序进度 | block_sched、program_progress | 3 次 | ~1 分钟 | ~0.6GB | [x] |
 | — | Fig.13 NCU 对照列 | Nsight Compute 的暴露延迟 | — | — | — | — | [!] 无性能计数器权限 |
 
 磁盘：开始前剩余 98G。E2 和 E4 最占空间，E2 跑完出图后删掉 `.bin`（删之前先确认）。
@@ -34,8 +34,8 @@
 ## 开跑前需要决定的事
 
 - ~~E4：是否加 `--filter`~~ → 已决定加（2026-12-05）。
-- E5：原始 gemm 尺寸 2048³ 很短，epilogue 占比会偏高。是否同时补跑 4096³？
-- E5：trace 写到共享盘（和上一轮一致）还是本地 `/tmp`（更接近论文环境）？
+- ~~E5：是否补跑 gemm 4096³~~ → 补跑了（2026-12-09）。
+- ~~E5：trace 写到哪里~~ → 主结果写 `/tmp`，另跑了共享盘对照（2026-12-09）。
 
 ## 运行记录
 
@@ -91,3 +91,14 @@
 ### E4 探针显存（2026-12-05，用户执行）
 - 命令：`nohup python ../repro_scripts/max_mem_collect.py > logs/max_mem.out 2>&1 &`（默认带 `--filter distribution:FillFunctor`），96 次全部 exit=0，约 50 分钟。
 - 32 项探针显存全部和论文一致。结果见 `results.md` 的 E4 一节。
+
+### E5 暴露延迟（2026-12-09，我执行）
+- 命令：在 `dynamic/exposed_latency/` 下执行 `python ../../repro_scripts/exposed_latency_neutrino.py --tracedir /tmp/nt_el --out run_tmp attn gmm gemm conv gemm4096`，3 分 10 秒，15 个组合全部 exit=0。
+- 对照：`--tracedir ./trace_shared --out run_shared gemm conv`（共享盘）；`--out run_tmp2 gemm`（重复一次）。
+- 汇总：`python ../../repro_scripts/exposed_latency_summary.py run_tmp attn gmm conv gemm gemm4096`。结果见 `results.md` 的 E5 一节。
+
+### E6 warp 调度（2026-12-09，我执行）
+- 命令：在 `dynamic/warp_sched/` 下执行 `python main.py`（18 秒）；在 `dynamic/` 下执行 `python warp_sched/fig13a.py ...`、`fig13b.py ...`、`fig13cd_raw.py ...` 画图。
+- 3 个 trace 的目标 kernel 都插桩成功。结果见 `results.md` 的 E6 一节。
+
+**全部实验完成。**

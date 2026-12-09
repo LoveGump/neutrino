@@ -4,7 +4,7 @@ Per workload/probe: median prologue/kernel/epilogue over [exec] lines in neu/eve
 skipping the first launch (prologue > 100 ms, includes JIT probing). "original" is the
 unprobed time reported by the workload itself in raw.log. Output columns match
 static/exposed_latency/*.csv so the two can be compared (ncu column left empty).
-Usage: python exposed_latency_summary.py <dynamic/exposed_latency dir>
+Usage: python exposed_latency_summary.py <results dir> [workload ...]   (default: attn gmm conv gemm)
 """
 import csv
 import os
@@ -13,6 +13,7 @@ import statistics as st
 import sys
 
 BASE = sys.argv[1]
+NAMES = sys.argv[2:] or ["attn", "gmm", "conv", "gemm"]
 PROBES = [("block_sched", "thr_sched"), ("tensorop_count", "tensor_count"), ("gmem_bytes", "gmem_bytes")]
 
 
@@ -21,12 +22,12 @@ def original_ms(name, path):
     if name in ("attn", "gmm"):
         return float(re.findall(r"\[perf\] ([0-9.]+)ms", text)[-1])
     rows = [l for l in text.splitlines() if l and l[0].isdigit()]
-    if name == "gemm":
+    if name.startswith("gemm"):
         return float(rows[-1].split(",")[6])   # M,N,K,Alpha,Beta,Pass,Time,GFLOPs
     return float(rows[-1].split(",")[8])       # Idx,N,H,W,C,K,R,S,Runtime,GFLOPs
 
 
-for name in ("attn", "gmm", "conv", "gemm"):
+for name in NAMES:
     out = []
     for probe, label in PROBES:
         d = os.path.join(BASE, name, probe)

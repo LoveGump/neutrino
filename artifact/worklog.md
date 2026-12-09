@@ -76,6 +76,20 @@
 - 检查覆盖率：8620 个 kernel 插桩成功，356 个被过滤，0 个失败。
 - 结果写入 `results.md`。
 
+## 2026-12-09
+
+### 12. E5 暴露延迟（我执行）
+- `repro_scripts/exposed_latency_neutrino.py` 新增 `--tracedir`、`--out`、负载参数和 `gemm4096` 负载；`exposed_latency_summary.py` 支持指定负载列表。
+- 主结果写到 `/tmp`，另跑了共享盘对照和一次重复，看波动。
+- 单独测了 `cuMemAlloc`/`cuMemFree`（每次约 2.0 / 1.4ms）和两种盘的 8KB 写延迟（/tmp 0.73ms，共享盘 0.30ms），用来解释暴露延迟偏大。
+
+### 13. E6 warp 调度（我执行）
+- `python main.py` 采集 3 个 trace，再用 3 个 fig13 脚本画图，统计了两种配置的完成时间分布。
+
+### 14. 收尾
+- `results.md` 写完 E5、E6 和总结。
+- `.gitignore` 加入 Triton 缓存 `artifact/dynamic/cache/` 和 `trace_shared/`。
+
 ## 当前状态
 - 分支 `repro-main`，本地比 `fork` 多 2 个提交（`694dee8`、`eea51b1`）。
-- 完成 E1–E4；下一项是 E5 暴露延迟。
+- **E1–E6 全部完成。** NCU 对照列因为没有性能计数器权限没法做。
