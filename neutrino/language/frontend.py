@@ -49,6 +49,8 @@ class NeutrinoVisitor(ast.NodeVisitor):
         name = self.reg_map[node.targets[0].id]
         if isinstance(node.value, ast.Attribute):
             self.ir.append(["mov", name, self.visit(node.value)])
+        elif isinstance(node.value, ast.Constant): # e.g. `x = 0`, otherwise silently dropped
+            self.ir.append(["mov", name, node.value.value])
         else:
             new_name = self.visit(node.value) # this is the temporary name
             for inst in self.ir:
